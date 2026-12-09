@@ -213,32 +213,3 @@ Open http://localhost:3000 and start from **Business Registration**.
 | PHI and NIC document validators | Prompts written, no API routes |
 | Contact forms | Display only |
 | Automated tests | None |
-
-## Improvements and reflections
-
-> This section is for the author to complete after taking time away from the project and reviewing it with fresh eyes.
-
-### Overall reflection
-
-_What worked well, what felt harder than expected, and what I would approach differently._
-
-### Improvement ideas
-
-| # | Area | What I noticed | Proposed improvement | Priority | Status |
-|---|---|---|---|---|---|
-| 1 | | | | | Idea |
-| 2 | | | | | Idea |
-| 3 | | | | | Idea |
-
-### Lessons learned
-
-_Technical and process lessons from building this project._
-
-### Roadmap
-
-- [ ] _Next change to make_
-- [ ] _Following change_
-
-## Author
-
-Buddhika Madusanka
