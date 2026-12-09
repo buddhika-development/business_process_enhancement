@@ -1,243 +1,264 @@
-# Business Process Enhancement Backend
+# Backend - AI Document Validation and Chatbot API
 
-A Flask-based backend application for document validation and processing using AI-powered document analysis and chatbot functionality.
+A Flask API that sits behind the business registration website. It does two jobs:
 
-## Features
+1. **Document validation.** It reads an uploaded PDF, asks Google Gemini to judge it against a rulebook, stores the file in AWS S3 and records the verdict in Supabase.
+2. **Chatbot.** It answers questions about Sri Lankan business registration through a prompt-driven Gemini assistant.
 
-- **Document Validation**: Validate various types of documents including:
-  - Gramasewaka Certificates
-  - Lease Documents
-  - Affidavit Documents
-- **AI-Powered Analysis**: Uses Google Gemini AI for intelligent document processing
-- **File Storage**: AWS S3 integration for secure document storage
-- **Database Integration**: Supabase for data persistence
-- **Chatbot Support**: AI-powered chat assistance
-- **Health Monitoring**: Built-in health check endpoints
+Part of the [Business Process Enhancement](../README.md) project. The website that calls this API is in [`../client_app`](../client_app/README.md).
 
-## Tech Stack
+## Table of contents
 
-- **Framework**: Flask 3.1.1
-- **AI/ML**: Google Gemini AI (via LangChain)
-- **Cloud Storage**: AWS S3
-- **Database**: Supabase
-- **File Processing**: OpenCV, PyPDF
-- **Environment Management**: python-dotenv
+- [Technology stack](#technology-stack)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Environment variables](#environment-variables)
+- [API reference](#api-reference)
+- [Data it writes](#data-it-writes)
+- [Known limitations](#known-limitations)
 
-## Prerequisites
+## Technology stack
 
-- Python 3.8+
-- Virtual environment (recommended)
-- AWS account with S3 access
-- Google AI API key
-- Supabase account
+| Area | Technology |
+|---|---|
+| Web framework | Flask 3.1 with blueprints and an app factory |
+| LLM | Google Gemini through `langchain-google-genai` and LangChain |
+| Structured output | Pydantic models via `with_structured_output(...)` |
+| PDF text extraction | `pypdf` |
+| File storage | AWS S3 through `boto3` |
+| Database | Supabase (Postgres) through `supabase-py` |
+| Configuration | `python-dotenv`, `Config` classes for development and production |
 
-## Installation
+## How it works
 
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd backend-process
-   ```
+### Component overview
 
-2. **Create and activate virtual environment**
-   ```bash
-   python -m venv venv
-   # On Windows
-   venv\Scripts\activate
-   # On macOS/Linux
-   source venv/bin/activate
-   ```
+```mermaid
+flowchart TD
+    Client[Next.js client]
+    subgraph Flask[Flask app]
+        Health[Health route]
+        DocRoute[Document route<br/>/api/document-validate]
+        ChatRoute[Chat route<br/>/api/chatbot]
+        Scraper[Document scraper]
+        ChatSvc[Chat service]
+        Pdf[PDF reader]
+        Sel[Prompt selector and validators]
+        Bot[ChatBot prompt]
+        S3Store[S3 store]
+        DbInsert[DB insert]
+    end
+    Gemini[(Google Gemini)]
+    S3[(AWS S3)]
+    Supa[(Supabase)]
 
-3. **Install dependencies**
-   ```bash
-   pip install -r rerequirements.txt
-   ```
-
-4. **Set up environment variables** (see [Environment Variables](#environment-variables) section)
-
-5. **Run the application**
-   ```bash
-   python app.py
-   ```
-
-## Environment Variables
-
-Create a `.env` file in the root directory with the following variables:
-
-### Required Environment Variables
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `PORT` | Port number for the Flask application | `5000` |
-| `FLASK_ENV` | Environment mode (`development` or `production`) | `development` |
-| `GOOGLE_API_KEY` | Google Gemini AI API key | `your-google-api-key` |
-| `MODEL_NAME` | Google Gemini model name | `gemini-pro` |
-| `AWS_ORIGIN` | AWS region for S3 bucket | `us-east-1` |
-| `AWS_ACCESS_KEY_ID` | AWS access key ID | `your-aws-access-key` |
-| `AWS_SECRET_ACCESS_KEY` | AWS secret access key | `your-aws-secret-key` |
-| `SUPABASE_URL` | Supabase project URL | `https://your-project.supabase.co` |
-| `SUPABASE_ANON_KEY` | Supabase anonymous key | `your-supabase-anon-key` |
-
-### Example .env file
-
-```env
-# Flask Configuration
-PORT=5000
-FLASK_ENV=development
-
-# Google AI Configuration
-GOOGLE_API_KEY=your-google-api-key-here
-MODEL_NAME=gemini-pro
-
-# AWS S3 Configuration
-AWS_ORIGIN=us-east-1
-AWS_ACCESS_KEY_ID=your-aws-access-key-id
-AWS_SECRET_ACCESS_KEY=your-aws-secret-access-key
-
-# Supabase Configuration
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_ANON_KEY=your-supabase-anonymous-key
+    Client --> DocRoute --> Scraper
+    Client --> ChatRoute --> ChatSvc --> Bot
+    Scraper --> Pdf
+    Scraper --> Sel
+    Scraper --> S3Store
+    DocRoute --> DbInsert
+    Sel --> Gemini
+    Bot --> Gemini
+    S3Store --> S3
+    DbInsert --> Supa
 ```
 
-## API Endpoints
+### Document validation flow
 
-### Health Check
-- **GET/POST/PUT/PATCH** `/` - Application health check
+1. The client posts a PDF to `/api/document-validate/{gnc | lease | affidavit}`.
+2. `pdfReader.py` extracts the text with pypdf.
+3. `PromptSelector.py` picks the validator class for the document key and fills its rulebook prompt with the PDF text, the expected name and address, and today's date.
+4. Gemini is called with `with_structured_output(<PydanticModel>)`, so the reply comes back as typed fields:
+   `document_validity`, `reason_for_success_or_false`, plus the extracted name, email, date and letter owner.
+5. `s3ObjectStore.py` uploads the file to a document-specific bucket.
+6. `supportDocument.py` inserts the verdict into the Supabase `business_document` table.
+7. The route returns the result as JSON, including `persist_location` (the S3 URL).
 
-### Document Validation
+The rules live inside the prompts (for example, a GN certificate must show Sri Lankan citizenship, a Grama Niladhari or Divisional Secretariat issuer, and an issue date no older than 6 months). Gemini applies them. No deterministic code re-checks the verdict.
 
-#### Gramasewaka Certificate
-- **POST** `/api/document-validate/gnc`
-- **Form Data**: 
-  - `gnc`: Certificate file
-  - `name`: Applicant name
+| Key | Validator | Route |
+|---|---|---|
+| `gnc` | Grama Niladhari certificate | `/gnc` |
+| `lease` | Lease or tenancy agreement | `/lease` |
+| `affidavit` | Affidavit | `/affidavit` |
+| `phi` | Public Health Inspector certificate | none yet |
+| `nic` | NIC document | none yet |
 
-#### Lease Document
-- **POST** `/api/document-validate/lease`
-- **Form Data**: 
-  - `lease`: Lease document file
-  - `name`: Applicant name
-  - `address`: Applicant address
+### Chatbot flow
 
-#### Affidavit Document
-- **POST** `/api/document-validate/affidavit`
-- **Form Data**: 
-  - `affidavit`: Affidavit document file
-  - `name`: Applicant name
-  - `address`: Applicant address
+1. The client posts `query` and `history` to `/api/chatbot/chat`.
+2. `ChatBot.py` builds one prompt: fixed instructions, the conversation so far, and the new question.
+3. Gemini is called once with a plain `invoke()` and returns HTML.
+4. The route returns `{ "content": "<p>...</p>" }`.
 
-### Chatbot
-- **GET** `/api/chatbot/` - Chatbot health check
-- **POST** `/api/chatbot/chat` - Chat with AI assistant
-  - **JSON Body**:
-    ```json
-    {
-      "query": "Your question here",
-      "history": []
-    }
-    ```
+**Instructions given to the model:** act as an officer of the Sri Lankan Business Registration Department; reply only in valid HTML using `<p>`, `<ul>`, `<ol>`, `<li>` and `<a>`; keep answers under about 150 words; and refuse anything outside business registration with a fixed sentence.
 
-## Project Structure
+**Knowledge base:** none. The bot uses only these instructions and Gemini's own training knowledge. There is no retrieval step and no database lookup.
+
+## Project structure
 
 ```
 backend-process/
-├── app/
-│   ├── __init__.py                 # Flask app factory
-│   ├── Config.py                   # Configuration classes
-│   ├── libs/
-│   │   ├── gemini_connection.py    # Google Gemini AI connection
-│   │   ├── SupabaseClient.py       # Supabase client setup
-│   │   └── prompt_generator/       # AI prompt templates
-│   ├── route/                      # API route blueprints
-│   │   ├── chat.py                 # Chat endpoints
-│   │   ├── documentValidate.py     # Document validation endpoints
-│   │   └── health.py               # Health check endpoints
-│   ├── services/                   # Business logic services
-│   │   └── chat_service.py         # Chat service implementation
-│   └── utils/                      # Utility functions
-│       ├── DocumentContentScraper.py
-│       ├── pdfReader.py
-│       ├── s3ObjectStore.py
-│       └── databaseAction/
-├── app.py                          # Application entry point
-├── rerequirements.txt              # Python dependencies
-└── README.md                       # This file
+├── app.py                         # Entry point, creates and runs the app
+├── rerequirements.txt             # Python dependencies (UTF-16 encoded)
+└── app/
+    ├── __init__.py                # App factory, registers blueprints
+    ├── Config.py                  # Environment-based settings
+    ├── route/
+    │   ├── health.py              # GET /
+    │   ├── documentValidate.py    # /api/document-validate/*
+    │   └── chat.py                # /api/chatbot/*
+    ├── services/
+    │   └── chat_service.py        # Calls the ChatBot prompt
+    ├── libs/
+    │   ├── gemini_connection.py   # LangChain Gemini client
+    │   ├── SupabaseClient.py      # Supabase client
+    │   └── prompt_generator/
+    │       ├── Prompt.py          # Abstract base class
+    │       ├── PromptSelector.py  # Document key to validator
+    │       └── PromptTemplates/   # GramaNiladari, Lease, Affidavit, PHI, NIC, ChatBot
+    └── utils/
+        ├── DocumentContentScraper.py  # Orchestrates PDF, prompt, LLM and S3
+        ├── pdfReader.py               # pypdf text extraction
+        ├── s3ObjectStore.py           # boto3 upload
+        ├── bareKeyValidator.py        # API key check (not wired in yet)
+        └── databaseAction/
+            └── supportDocument.py     # Insert into business_document
 ```
 
-## Development
+## Getting started
 
-### Running in Development Mode
-```bash
-# Set environment to development
-export FLASK_ENV=development  # On macOS/Linux
-set FLASK_ENV=development     # On Windows
+**Prerequisites:** Python 3.10 or newer, a Google AI API key, an AWS account with S3 buckets, and a Supabase project.
 
-# Run the application
+```powershell
+cd backend-process
+python -m venv venv
+venv\Scripts\activate
+pip install -r rerequirements.txt
+```
+
+Create a `.env` file (see below), then run:
+
+```powershell
 python app.py
 ```
 
-### Running in Production Mode
-```bash
-# Set environment to production
-export FLASK_ENV=production   # On macOS/Linux
-set FLASK_ENV=production      # On Windows
+The server starts on the `PORT` you set. The website expects the API at `http://localhost:8000/api`, so use `PORT=8000`.
 
-# Run the application
-python app.py
+On macOS or Linux, activate the environment with `source venv/bin/activate`.
+
+### S3 buckets
+
+Create these buckets in your AWS region before using the validation routes:
+
+- `gramanilaradi-certificate`
+- `lease-certificate`
+- `affidavit-certificate`
+
+## Environment variables
+
+| Variable | Description |
+|---|---|
+| `PORT` | Port Flask listens on. Use `8000` to match the website's default |
+| `FLASK_ENV` | `development` (debug on) or `production` (debug off) |
+| `GOOGLE_API_KEY` | Google AI API key used by LangChain |
+| `MODEL_NAME` | Gemini model name to use |
+| `AWS_ORIGIN` | AWS region of the buckets, for example `us-east-1` |
+| `AWS_ACCESS_KEY_ID` | AWS access key |
+| `AWS_SECRET_ACCESS_KEY` | AWS secret key |
+| `SUPABASE_URL` | Supabase project URL |
+| `SUPABASE_ANON_KEY` | Supabase anon key |
+
+```env
+PORT=8000
+FLASK_ENV=development
+GOOGLE_API_KEY=your-google-api-key
+MODEL_NAME=your-gemini-model-name
+AWS_ORIGIN=us-east-1
+AWS_ACCESS_KEY_ID=your-aws-access-key-id
+AWS_SECRET_ACCESS_KEY=your-aws-secret-access-key
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_ANON_KEY=your-supabase-anon-key
 ```
 
-## Configuration
+Never commit `.env`. It is already listed in `.gitignore`.
 
-The application uses different configurations based on the `FLASK_ENV` environment variable:
+## API reference
 
-- **Development**: Debug mode enabled
-- **Production**: Debug mode disabled
+### Health
 
-## Error Handling
+| Method | Path | Response |
+|---|---|---|
+| GET, POST, PUT, PATCH | `/` | `{ "message": "Backend is healthy" }` |
+| GET, POST, PUT, PATCH | `/api/document-validate/` | `{ "message": "Document validator route is healthy" }` |
+| GET | `/api/chatbot/` | `{ "status": "Health" }` |
 
-The application includes comprehensive error handling for:
-- Missing files in requests
-- Document processing failures
-- AI service errors
-- Database connection issues
-- AWS S3 upload failures
+### Document validation
 
-## Security Considerations
+All three endpoints take `multipart/form-data` and return `200` with the validation result, `400` if the file is missing, or `500` with `{ "error": "..." }`.
 
-1. **Environment Variables**: Never commit `.env` files to version control
-2. **API Keys**: Rotate API keys regularly
-3. **AWS Credentials**: Use IAM roles with minimal required permissions
-4. **File Upload**: Implement file type and size validation
-5. **CORS**: Configure CORS settings for production use
+| Endpoint | File field | Other fields |
+|---|---|---|
+| `POST /api/document-validate/gnc` | `gnc` | `name` |
+| `POST /api/document-validate/lease` | `lease` | `name`, `address` |
+| `POST /api/document-validate/affidavit` | `affidavit` | `name`, `address` |
 
-## Troubleshooting
+Example response:
 
-### Common Issues
-
-1. **LangChain Deprecation Warnings**: Update to use `.invoke()` instead of `.__call__()`
-2. **Missing Environment Variables**: Ensure all required variables are set in `.env`
-3. **AWS S3 Permissions**: Verify AWS credentials have S3 read/write access
-4. **Google AI API Limits**: Check API quota and billing status
-
-### Logs
-
-Check application logs for detailed error information:
-```bash
-python app.py 2>&1 | tee app.log
+```json
+{
+  "document_validity": true,
+  "reason_for_success_or_false": "Issued by the Grama Niladhari within the last 6 months.",
+  "gramasewaka_name": "...",
+  "email": "...",
+  "date": "2025-08-14",
+  "letter_owner": "...",
+  "persist_location": "https://gramanilaradi-certificate.s3.us-east-1.amazonaws.com/..."
+}
 ```
 
-## Contributing
+The lease and affidavit responses use `name` in place of `gramasewaka_name`.
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
+### Chatbot
 
-## License
+`POST /api/chatbot/chat` accepts JSON or form data.
 
-[Add your license information here]
+```json
+{
+  "query": "What documents do I need to register a business?",
+  "history": [
+    { "role": "user", "text": "Hello" },
+    { "role": "assistant", "text": "<p>Hi, how can I help?</p>" }
+  ]
+}
+```
 
-## Support
+`history` can be a list or a JSON string. Each item needs `role` (`user`, `bot`, `assistant` or `ai`) and `text`.
 
-For support and questions, please [create an issue](link-to-issues) or contact the development team.
+Response: `{ "content": "<p>...</p>" }`
+
+## Data it writes
+
+Each validated document adds one row to Supabase `business_document`:
+
+| Column | Meaning |
+|---|---|
+| `responsible_person_position` | `Gramasewaka`, `Leaser` or `Affidavit provider` |
+| `responsible_person_name` | Name found on the document |
+| `responsible_person_contact` | Email found on the document |
+| `persist_location` | S3 URL of the stored file |
+| `authenticity` | The model's validity verdict |
+| `reason` | The model's explanation |
+| `applicant_name` | Owner named in the letter |
+
+## Known limitations
+
+- **PDF text only.** There is no OCR, so scanned or photographed documents yield no text for the model to judge.
+- **Stamps and signatures are not verified.** The model only sees extracted text.
+- **Name and address matching depends on the caller.** The routes read `name` and `address` from the form, and the website does not send them yet.
+- **No authentication or CORS setup** on the routes.
+- **No file type or size validation** on uploads.
+- **Chat history key.** The backend reads `text` from each history item, while the website currently sends `content`.
+- **No tests.**
