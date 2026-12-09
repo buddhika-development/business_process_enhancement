@@ -1,290 +1,207 @@
-# Business Process Enhancement - Client Application
+# Client App - Business Registration Website ("mr.Registar")
 
-A comprehensive business registration platform built with Next.js, featuring multi-step forms, document validation, AI chatbot assistance, and automated email notifications.
+A Next.js website that guides an applicant through registering a business in Sri Lanka. It collects the business and owner details in a multi-step form, checks them against Supabase, sends the supporting documents to the AI backend for validation, and offers a chatbot that answers registration questions.
 
-## 🚀 Features
+Part of the [Business Process Enhancement](../README.md) project. The API this app calls is in [`../backend-process`](../backend-process/README.md).
 
-- **Multi-Step Business Registration**: Streamlined registration process with form validation
-- **Document Upload & Validation**: AI-powered document verification for GN certificates, property ownership, and affidavits
-- **Real-time Chat Support**: AI chatbot integration for instant customer assistance
-- **Email Notifications**: Professional HTML email templates for registration confirmations
-- **Database Integration**: Supabase backend for secure data storage
-- **Responsive Design**: Mobile-first approach with Tailwind CSS
-- **TypeScript**: Full type safety throughout the application
+## Table of contents
 
-## 📋 Prerequisites
+- [Features](#features)
+- [Technology stack](#technology-stack)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [Getting started](#getting-started)
+- [Environment variables](#environment-variables)
+- [Supabase tables used](#supabase-tables-used)
+- [Backend endpoints used](#backend-endpoints-used)
+- [Scripts](#scripts)
+- [Current status](#current-status)
 
-Before running this application, make sure you have:
+## Features
 
-- **Node.js** (v18 or higher)
-- **npm** or **yarn** package manager
-- **Supabase** account and project
-- **Gmail** account for email notifications (or other SMTP service)
-- **Backend API** server running (Flask/Python)
+- **Public pages:** home (hero, why choose us, highlights, process steps, contact), About Us, Contact Us.
+- **Four-step registration wizard** at `/BusinessRegistration` with a review summary at the end.
+- **Live checks** against Supabase: business name availability, and NIC and name matching for the owner and landlord.
+- **AI document validation:** the GN certificate, property ownership (lease) document and affidavit are validated by the backend.
+- **Floating chatbot** on every page, with canned answers if the AI service is unreachable.
+- **Email route** built on Nodemailer and Gmail, ready for confirmation emails.
 
-## 🛠️ Installation
+## Technology stack
 
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd business_process_enhancement/client_app
-   ```
+| Area | Technology |
+|---|---|
+| Framework | Next.js 15.5 (App Router, Turbopack) |
+| UI | React 19, Tailwind CSS 4, Lucide icons, `react-loading-indicators` |
+| Language | TypeScript 5 |
+| Data | Supabase through `@supabase/supabase-js` |
+| Email | Nodemailer (Gmail SMTP) |
+| Form handling | React `useActionState` with Next.js Server Actions |
+| Backend calls | `fetch` to the Flask API from server actions and an API route |
 
-2. **Install dependencies**
-   ```bash
-   npm install
-   # or
-   yarn install
-   ```
+## How it works
 
-3. **Set up environment variables** (see Environment Variables section below)
+### Registration wizard
 
-4. **Run the development server**
-   ```bash
-   npm run dev
-   # or
-   yarn dev
-   ```
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Applicant
+    participant UI as Wizard page
+    participant SA as Server actions
+    participant DB as Supabase
+    participant API as Flask API
 
-5. **Open your browser**
-   Navigate to [http://localhost:3000](http://localhost:3000)
+    A->>UI: Step 1 - business details
+    UI->>SA: submitBusinessDetails
+    SA->>DB: Name taken? Landlord NIC and name valid?
+    DB-->>SA: Result
+    SA-->>UI: Success or field errors
 
-## 🔧 Environment Variables
+    A->>UI: Step 2 - owner details
+    UI->>SA: SubmitBusinessOwnerDetails
+    SA->>DB: Owner NIC and name valid?
+    DB-->>SA: Result
+    SA-->>UI: Success or field errors
 
-Create a `.env.local` file in the root directory and configure the following variables:
+    A->>UI: Step 3 - upload documents
+    UI->>SA: handleBusinessSupportDocumentUpload
+    SA->>API: POST gnc, lease, affidavit
+    API-->>SA: Validity and reason for each
+    SA-->>UI: Success or per-document reasons
 
-### Required Environment Variables
-
-```bash
-# Backend API Configuration
-NEXT_PUBLIC_BACKEND_URL=http://localhost:8000/api
-
-# Supabase Configuration
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-
-# Email Service Configuration (Gmail)
-EMAIL_USER=your_gmail_address@gmail.com
-EMAIL_PASSWORD=your_gmail_app_password
+    A->>UI: Step 4 - review and confirm
+    Note over UI: Final save and email are not wired up yet
 ```
 
-### Environment Variables Description
+Each step is a client component holding its own form state. `BusinessRegistration/page.tsx` keeps the data from all steps in React state, so the applicant can go back and forth, and shows the summary at step 4.
 
-| Variable | Description | Required | Example |
-|----------|-------------|----------|---------|
-| `NEXT_PUBLIC_BACKEND_URL` | URL of your backend API server | ✅ | `http://localhost:8000/api` |
-| `NEXT_PUBLIC_SUPABASE_URL` | Your Supabase project URL | ✅ | `https://xyz.supabase.co` |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Your Supabase anonymous public key | ✅ | `eyJhbG...` |
-| `EMAIL_USER` | Gmail address for sending emails | ✅ | `yourapp@gmail.com` |
-| `EMAIL_PASSWORD` | Gmail app password (not your regular password) | ✅ | `abcd efgh ijkl mnop` |
+### Chatbot
 
-### Setting Up Gmail App Password
+`FloatingChatButton` toggles `ChatWindow`. The window posts the question and the conversation history to the Next.js route `/api/chatbot`, which forwards it to the Flask endpoint `/chatbot/chat`. The reply is HTML (paragraphs, lists and links) and is rendered in the chat bubble. If the request fails, the window falls back to a few keyword-based canned answers.
 
-1. Enable 2-Factor Authentication on your Gmail account
-2. Go to Google Account settings → Security → 2-Step Verification
-3. Generate an "App Password" for this application
-4. Use the generated 16-character password (not your regular Gmail password)
+### Server-side only code
 
-### Environment-Specific Configuration
+Server actions (`src/actions`) and the API routes (`src/app/api`) run on the server. They call the backend URL from `NEXT_PUBLIC_BACKEND_URL`, so the browser never needs direct access to the Flask API for registration.
 
-#### Development (.env.local)
-```bash
-NEXT_PUBLIC_BACKEND_URL=http://localhost:8000/api
-NEXT_PUBLIC_SUPABASE_URL=https://your-dev-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_dev_anon_key
-EMAIL_USER=dev@yourcompany.com
-EMAIL_PASSWORD=your_app_password
-```
-
-#### Production (.env.production)
-```bash
-NEXT_PUBLIC_BACKEND_URL=https://api.yourcompany.com/api
-NEXT_PUBLIC_SUPABASE_URL=https://your-prod-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_prod_anon_key
-EMAIL_USER=noreply@yourcompany.com
-EMAIL_PASSWORD=your_production_app_password
-```
-
-## 🗄️ Database Setup (Supabase)
-
-### Required Tables
-
-1. **business_details**
-   ```sql
-   CREATE TABLE business_details (
-     id SERIAL PRIMARY KEY,
-     business_name VARCHAR(255) NOT NULL,
-     business_type VARCHAR(100),
-     address TEXT,
-     created_at TIMESTAMP DEFAULT NOW()
-   );
-   ```
-
-2. **nic_details**
-   ```sql
-   CREATE TABLE nic_details (
-     id SERIAL PRIMARY KEY,
-     nic_number VARCHAR(20) UNIQUE NOT NULL,
-     full_name VARCHAR(255) NOT NULL,
-     created_at TIMESTAMP DEFAULT NOW()
-   );
-   ```
-
-### Setting Up Supabase
-
-1. Create a new project at [supabase.com](https://supabase.com)
-2. Go to Settings → API to get your URL and keys
-3. Create the required tables using the SQL editor
-4. Update your environment variables with the Supabase credentials
-
-## 🔌 Backend API Requirements
-
-This frontend application requires a backend API server with the following endpoints:
-
-### Required Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/chatbot/chat` | POST | AI chatbot conversation |
-| `/document-validate/gnc` | POST | GN certificate validation |
-| `/document-validate/lease` | POST | Property ownership validation |
-| `/document-validate/affidavit` | POST | Affidavit document validation |
-
-### API Request Format
-
-**Chatbot:**
-```json
-{
-  "query": "user message",
-  "history": "[{\"role\": \"user\", \"content\": \"message\"}]"
-}
-```
-
-**Document Validation:**
-```bash
-# Form data with file upload
-FormData: {
-  "file": [uploaded_file]
-}
-```
-
-## 📁 Project Structure
+## Project structure
 
 ```
-src/
-├── actions/                    # Server actions for form handling
-├── app/                       # Next.js 13+ app directory
-│   ├── api/                   # API routes
-│   ├── (BaseNavigation)/      # Route groups
-│   └── styles/                # Global styles
-├── components/                # React components
-│   ├── layout/               # Layout components
-│   └── ui/                   # UI components
-├── lib/                      # Utility libraries
-│   ├── databaseActions/      # Database operations
-│   ├── emailTemplates/       # Email templates
-│   └── supabase/            # Supabase client
-├── navigation/               # Navigation configuration
-└── types/                    # TypeScript type definitions
+client_app/
+├── package.json
+├── next.config.ts
+├── postcss.config.mjs
+├── tsconfig.json
+├── public/                              # Static assets
+└── src/
+    ├── actions/                         # Server actions, one per wizard step
+    │   ├── BusinessDetailsFormAction.ts
+    │   ├── BusinessOwnerDetailsFormAction.ts
+    │   └── BusinessSupportDocumentForm.ts
+    ├── app/
+    │   ├── layout.tsx                   # Header, footer, floating chat button
+    │   ├── page.tsx                     # Home page
+    │   ├── (BaseNavigation)/
+    │   │   ├── Aboutus/page.tsx
+    │   │   ├── BusinessRegistration/page.tsx   # The wizard
+    │   │   └── ContactUs/page.tsx
+    │   ├── api/
+    │   │   ├── chatbot/route.ts         # Proxy to the Flask chatbot
+    │   │   └── sendMail/route.ts        # Nodemailer email sender
+    │   └── styles/globals.css
+    ├── components/
+    │   ├── layout/
+    │   │   ├── BusinessRegistration/    # The three form steps
+    │   │   ├── Global/                  # Header, footer, instant contact
+    │   │   └── HomePage/                # Home page sections
+    │   └── ui/
+    │       ├── Global/                  # ChatWindow, FloatingChatButton, Logo
+    │       └── Title/                   # Heading components
+    ├── lib/
+    │   ├── databaseActions/             # Supabase queries per table
+    │   ├── emailTemplates/              # HTML email templates (empty so far)
+    │   └── supabase/supabaseClient.ts
+    ├── navigation/mainNavigation.ts
+    └── types/                           # Form state and response types
 ```
 
-## 🚀 Deployment
+## Getting started
 
-### Vercel Deployment
+**Prerequisites:** Node.js 18 or newer, a Supabase project, and the backend running (see its [README](../backend-process/README.md)).
 
-1. **Connect your repository** to Vercel
-2. **Set environment variables** in Vercel dashboard
-3. **Deploy** - Vercel will automatically build and deploy
-
-### Environment Variables for Production
-
-Make sure to set these in your deployment platform:
-
-```bash
-NEXT_PUBLIC_BACKEND_URL=https://your-production-api.com/api
-NEXT_PUBLIC_SUPABASE_URL=https://your-production-supabase-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_production_anon_key
-EMAIL_USER=noreply@yourcompany.com
-EMAIL_PASSWORD=your_production_app_password
+```powershell
+cd client_app
+npm install
 ```
 
-## 🧪 Testing
+Create `.env.local` (see below), then:
 
-```bash
-# Run development server
+```powershell
 npm run dev
-
-# Build for production
-npm run build
-
-# Start production server
-npm start
-
-# Type checking
-npm run type-check
 ```
 
-## 📚 Key Dependencies
+Open http://localhost:3000.
 
-- **Next.js 15.5.2** - React framework with Turbopack
-- **React 19** - UI library
-- **TypeScript** - Type safety
-- **Tailwind CSS** - Styling
-- **Supabase** - Backend as a Service
-- **Nodemailer** - Email sending
-- **React Hook Form** - Form handling
+## Environment variables
 
-## 🔒 Security Considerations
+Create `client_app/.env.local`:
 
-1. **Environment Variables**: Never commit `.env` files to version control
-2. **API Keys**: Use different keys for development and production
-3. **Email Passwords**: Use app-specific passwords, not main account passwords
-4. **CORS**: Ensure your backend API has proper CORS configuration
-5. **Validation**: All user inputs are validated both client-side and server-side
+```bash
+NEXT_PUBLIC_BACKEND_URL=http://localhost:8000/api
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
+EMAIL_USER=your-gmail-address@gmail.com
+EMAIL_PASSWORD=your-gmail-app-password
+```
 
-## 🐛 Troubleshooting
+| Variable | Used by | Description |
+|---|---|---|
+| `NEXT_PUBLIC_BACKEND_URL` | Server actions, chatbot route | Flask base URL, including `/api` |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase client | Project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase client | Public anon key |
+| `EMAIL_USER` | `/api/sendMail` | Gmail address that sends mail |
+| `EMAIL_PASSWORD` | `/api/sendMail` | Gmail app password, not your normal password |
 
-### Common Issues
+To create a Gmail app password, enable 2-step verification on the account, then generate an app password under Google Account, Security.
 
-1. **"Failed to fetch" errors**
-   - Check if backend API is running
-   - Verify `NEXT_PUBLIC_BACKEND_URL` is correct
-   - Ensure CORS is configured on backend
+Restart the dev server after changing any variable. Files named `.env*` are git-ignored.
 
-2. **Email sending fails**
-   - Verify Gmail app password is correct
-   - Check if 2FA is enabled on Gmail account
-   - Ensure `EMAIL_USER` and `EMAIL_PASSWORD` are set
+## Supabase tables used
 
-3. **Supabase connection issues**
-   - Verify Supabase URL and keys
-   - Check if required tables exist
-   - Ensure RLS policies are configured
+| Table | Columns the code uses | Used for |
+|---|---|---|
+| `nic_details` | `nic_number`, `full_name` | Checking owner and landlord NICs and names |
+| `business_details` | `business_name`, `business_type`, `business_category`, `business_address`, `business_city`, `business_state`, `property_owned`, `business_description` | Name availability and saving the business |
+| `business_owners` | `owner_nic`, `owner_contact_number`, `owner_fix_contact_number`, `owner_email`, `owner_address_line_one`, `owner_address_line_two`, `owner_city`, `owner_city_postal_code` | Saving the owner |
+| `business_landlords` | `business_id`, `landlord_nic`, `landlord_contact` | Saving the landlord of rented premises |
 
-4. **Environment variables not loading**
-   - Restart development server after changes
-   - Ensure `.env.local` is in the root directory
-   - Check variable names have `NEXT_PUBLIC_` prefix for client-side access
+The backend also writes to a `business_document` table. See its README.
 
-## 🤝 Contributing
+## Backend endpoints used
 
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Add tests if applicable
-5. Submit a pull request
+| Called from | Request | Purpose |
+|---|---|---|
+| `ChatWindow` via `/api/chatbot` | `POST {BACKEND}/chatbot/chat` with `query` and `history` | Chatbot answers |
+| `BusinessSupportDocumentForm.ts` | `POST {BACKEND}/document-validate/gnc` with field `gnc` | GN certificate check |
+| `BusinessSupportDocumentForm.ts` | `POST {BACKEND}/document-validate/lease` with field `lease` | Property ownership check |
+| `BusinessSupportDocumentForm.ts` | `POST {BACKEND}/document-validate/affidavit` with field `affidavit` | Affidavit check |
 
-## 📄 License
+## Scripts
 
-This project is licensed under the MIT License - see the LICENSE file for details.
+| Command | Description |
+|---|---|
+| `npm run dev` | Development server with Turbopack |
+| `npm run build` | Production build |
+| `npm start` | Serve the production build |
 
-## 📞 Support
+## Current status
 
-For support and questions:
-- Create an issue in the repository
-- Contact the development team
-- Check the troubleshooting section above
-
----
-
-**Built with ❤️ by the Business Process Enhancement Team**
+| Area | Status |
+|---|---|
+| Public pages and navigation | Done |
+| Step 1 and 2 validation against Supabase | Done |
+| Step 3 document validation through the backend | Done |
+| Chatbot | Done |
+| Saving the business, owner and documents at step 4 | Not wired up (the calls are commented out) |
+| Confirmation email | Route exists but is never called, and the templates are empty |
+| Contact forms | Display only |
+| Tests | None |
